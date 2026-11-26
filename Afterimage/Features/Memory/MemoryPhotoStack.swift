@@ -284,7 +284,7 @@ final class MemoryPhotoStackController: UIViewController, UIGestureRecognizerDel
             guard let image else { return }
             self.images[position] = image
             if self.incomingPosition == position { self.cards[3].image = image }
-            for depth in self.cards.indices where !self.busy && self.photoIndex(depth) == position {
+            for depth in self.cards.indices where self.photoIndex(depth) == position {
                 self.cards[depth].image = image
             }
             self.view.setNeedsLayout()
@@ -395,6 +395,9 @@ final class MemoryPhotoStackController: UIViewController, UIGestureRecognizerDel
         let card = cards[3]
         if images[position] == nil { prepare(position) }
         incomingPosition = position
+        // Keep the live view visible only after its image is ready. A missing
+        // thumbnail must never turn an otherwise continuous layer exchange
+        // into a blank sheet rising through the pile.
         card.image = images[position]
         card.isHidden = false
         apply(restPose(3), to: card)
@@ -465,7 +468,11 @@ final class MemoryPhotoStackController: UIViewController, UIGestureRecognizerDel
     private func carryToBack(_ token: UUID) {
         let leaving = cards[0]
         index = (index + 1) % photos.count
-        cards = [cards[1], cards[2], leaving, cards[3]]
+        // Reorder the live views to their destination depths before animating:
+        // the old front sheet must remain the final (deepest) card throughout
+        // the exchange. Putting it at depth 2 would make `photoIndex(2)` point
+        // at a different photo when the recycled view is refreshed.
+        cards = [cards[1], cards[2], cards[3], leaving]
         updateCounterText()
         view.bringSubviewToFront(leaving)
         view.bringSubviewToFront(counter)
@@ -482,6 +489,7 @@ final class MemoryPhotoStackController: UIViewController, UIGestureRecognizerDel
                        options: [.beginFromCurrentState, .allowUserInteraction]) {
             self.apply(self.restPose(0), to: self.cards[0])
             self.apply(self.restPose(1), to: self.cards[1])
+            self.apply(self.restPose(2), to: self.cards[2])
         } completion: { [weak self] _ in
             guard let self, self.turnToken == token else { return }
             self.turning = false
@@ -492,7 +500,7 @@ final class MemoryPhotoStackController: UIViewController, UIGestureRecognizerDel
         // seen as a return trip across the pile.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { [weak self] in
             guard let self, self.turnToken == token else { return }
-            self.recycle(leaving, depth: 2)
+            self.recycle(leaving, depth: 3)
         }
     }
 
@@ -523,7 +531,13 @@ final class MemoryPhotoStackController: UIViewController, UIGestureRecognizerDel
 
     private func recycle(_ card: UIImageView, depth: Int) {
         let position = photoIndex(depth)
-        card.image = images[position]
+        // Do not clear the recycled view while ImageIO is decoding the next
+        // thumbnail. The view remains behind the pile and is replaced as soon
+        // as `prepare` finishes, so no intermediate frame exposes a vanished
+        // layer.
+        if let image = images[position] {
+            card.image = image
+        }
         prepare(position)
         apply(restPose(depth), to: card)
         card.alpha = 0

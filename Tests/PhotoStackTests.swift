@@ -106,4 +106,3 @@ final class PhotoStackTests: XCTestCase {
         XCTAssertEqual(deck.view.accessibilityValue, "1")
     }
 }
-
